@@ -1,0 +1,27 @@
+/* Минимум оформления: внешний вид не оценивается. */
+body { font-family: system-ui, sans-serif; margin: 0; background: #f5f5f7; color: #1d1d1f; }
+.tb-header { display: flex; align-items: center; gap: 1rem; padding: .6rem 1.2rem; background: #1f2937; color: #fff; }
+.tb-header a { color: #fff; text-decoration: none; }
+.tb-brand { font-weight: 700; margin-right: auto; }
+.tb-header form { margin: 0; }
+.tb-main { max-width: 1100px; margin: 1.2rem auto; padding: 0 1rem; }
+.tb-dot { display: inline-block; width: .7rem; height: .7rem; border-radius: 50%; margin-right: .35rem; }
+.tb-chip { display: inline-block; margin-right: .8rem; }
+.tb-meta { color: #555; font-size: .9rem; }
+.tb-badge { background: #e5e7eb; border-radius: .6rem; padding: 0 .5rem; font-size: .8rem; margin: 0 .3rem; }
+.tb-error { color: #b91c1c; }
+.tb-panel { background: #fff; border-radius: .5rem; padding: .8rem 1rem; margin: 1rem 0; }
+.tb-list li { margin: .4rem 0; }
+.tb-columns { display: flex; gap: 1rem; align-items: flex-start; overflow-x: auto; }
+.tb-column { flex: 1 0 260px; background: #e9eaee; border-radius: .5rem; padding: .6rem; }
+.tb-column h2 { font-size: 1rem; margin: 0 0 .5rem; }
+.tb-card { background: #fff; border-radius: .4rem; padding: .5rem .6rem; margin-bottom: .5rem; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+
+/* Этап 2: управление колонками и карточками */
+.tb-col-head { display: flex; align-items: center; justify-content: space-between; gap: .4rem; margin-bottom: .5rem; }
+.tb-col-head h2 { margin: 0; }
+.tb-tools button { font-size: .75rem; padding: 0 .35rem; margin-left: .15rem; cursor: pointer; }
+.tb-card .tb-tools { margin-top: .3rem; }
+.tb-add { display: flex; gap: .3rem; margin-top: .4rem; }
+.tb-add input { flex: 1; min-width: 0; }
+.tb-column-new { background: transparent; border: 2px dashed #c4c7cf; }

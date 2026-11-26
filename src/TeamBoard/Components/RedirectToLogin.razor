@@ -1,0 +1,11 @@
+@inject NavigationManager Nav
+
+@code {
+    // Сюда попадаем при переходе внутри уже запущенного circuit без cookie.
+    // forceLoad: true — нужен полный запрос, чтобы открылась статичная страница /login.
+    protected override void OnInitialized()
+    {
+        var returnUrl = "/" + Nav.ToBaseRelativePath(Nav.Uri);
+        Nav.NavigateTo($"/login?returnUrl={Uri.EscapeDataString(returnUrl)}", forceLoad: true);
+    }
+}

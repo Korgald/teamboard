@@ -1,0 +1,92 @@
+@page "/login"
+@using System.ComponentModel.DataAnnotations
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Authentication
+@using Microsoft.AspNetCore.Authentication.Cookies
+@inject IDbContextFactory<AppDbContext> DbFactory
+@inject NavigationManager Nav
+
+@* Эта страница СТАТИЧНАЯ (нет @rendermode): cookie можно поставить только в обычном HTTP-ответе. *@
+
+<PageTitle>Вход — TeamBoard</PageTitle>
+
+<h1>Вход в TeamBoard</h1>
+<p>Введите ник. Если такого пользователя ещё нет, он будет создан.</p>
+
+<EditForm method="post" Model="Input" FormName="login" OnValidSubmit="SubmitAsync">
+    <DataAnnotationsValidator />
+    <ValidationSummary />
+    <label for="nick">Ник</label>
+    <InputText id="nick" @bind-Value="Input!.Nick" autocomplete="off" />
+    <button type="submit">Войти</button>
+</EditForm>
+
+@code {
+    [CascadingParameter] private HttpContext? HttpContext { get; set; }
+
+    [SupplyParameterFromForm] private LoginInput? Input { get; set; }
+
+    [SupplyParameterFromQuery] private string? ReturnUrl { get; set; }
+
+    protected override void OnInitialized() => Input ??= new();
+
+    private async Task SubmitAsync()
+    {
+        if (HttpContext is null) return;
+
+        var nick = Input!.Nick.Trim();
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Nick == nick);
+
+        if (user is null)
+        {
+            user = new User { Nick = nick, Color = RandomColor(), CreatedAt = DateTime.UtcNow };
+            db.Users.Add(user);
+            try
+            {
+                await db.SaveChangesAsync();
+            }
+            catch (DbUpdateException ex) when (DbErrors.IsUniqueViolation(ex))
+            {
+                // Два человека одновременно создали один ник — берём того, кто успел.
+                db.ChangeTracker.Clear();
+                user = await db.Users.FirstAsync(u => u.Nick == nick);
+            }
+        }
+
+        var claims = new List<Claim>
+        {
+            new(ClaimTypes.NameIdentifier, user.Id.ToString()),
+            new(ClaimTypes.Name, user.Nick),
+            new("color", user.Color),
+        };
+        var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
+
+        await HttpContext.SignInAsync(
+            CookieAuthenticationDefaults.AuthenticationScheme,
+            new ClaimsPrincipal(identity),
+            new AuthenticationProperties { IsPersistent = true });
+
+        Nav.NavigateTo(SafeReturnUrl(ReturnUrl), forceLoad: true);
+    }
+
+    // Пускаем только на локальные пути, иначе ?returnUrl=https://evil.com — открытый редирект.
+    private static string SafeReturnUrl(string? url) =>
+        !string.IsNullOrEmpty(url) && url[0] == '/' && !url.StartsWith("//") && !url.StartsWith("/\\")
+            ? url
+            : "/boards";
+
+    private static readonly string[] Palette =
+        { "#e11d48", "#2563eb", "#16a34a", "#d97706", "#7c3aed", "#0891b2", "#db2777", "#4d7c0f" };
+
+    private static string RandomColor() => Palette[Random.Shared.Next(Palette.Length)];
+
+    public sealed class LoginInput
+    {
+        [Required(ErrorMessage = "Введите ник.")]
+        [RegularExpression(@"^[\p{L}\p{N}_\-]{2,24}$",
+            ErrorMessage = "Ник: 2–24 символа — буквы, цифры, «_» или «-».")]
+        public string Nick { get; set; } = "";
+    }
+}

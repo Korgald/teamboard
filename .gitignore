@@ -1,0 +1,8 @@
+bin/
+obj/
+.vs/
+*.user
+# SQLite: база и файлы WAL-журнала
+*.db
+*.db-wal
+*.db-shm

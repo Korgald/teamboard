@@ -1,0 +1,199 @@
+@page "/board/{BoardId:int}"
+@attribute [Authorize]
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@inject BoardService Svc
+
+<PageTitle>@(board?.Name ?? "Доска") — TeamBoard</PageTitle>
+
+@if (loading)
+{
+    <p>Загрузка…</p>
+}
+else if (board is null)
+{
+    <h1>Доска недоступна</h1>
+    <p>Такой доски нет, или вы не её участник. <a href="/boards">К моим доскам</a></p>
+}
+else
+{
+    var isOwner = board.Role == BoardRole.Owner;
+
+    <h1>@board.Name</h1>
+    <p class="tb-meta">
+        Ваша роль: @(isOwner ? "владелец" : "участник")
+        · Код приглашения: <code>@board.InviteCode</code>
+    </p>
+    <p class="tb-meta">
+        Участники:
+        @foreach (var m in board.Members)
+        {
+            <span class="tb-chip"><span class="tb-dot" style="background:@m.Color"></span>@m.Nick@(m.IsOwner ? " ★" : "")</span>
+        }
+    </p>
+
+    @if (error is not null)
+    {
+        <p class="tb-error">@error</p>
+    }
+
+    <div class="tb-columns">
+        @for (var ci = 0; ci < board.Columns.Count; ci++)
+        {
+            var col = board.Columns[ci];
+            var colIndex = ci;
+
+            <section class="tb-column">
+                <div class="tb-col-head">
+                    @if (editingColumnId == col.Id)
+                    {
+                        <form @onsubmit="() => SaveColumnNameAsync(col.Id)">
+                            <input value="@editName" @oninput="e => editName = e.Value?.ToString() ?? string.Empty" maxlength="60" />
+                            <button type="submit">OK</button>
+                            <button type="button" @onclick="CancelEdit">Отмена</button>
+                        </form>
+                    }
+                    else
+                    {
+                        <h2>@col.Name <small>(@col.Cards.Count)</small></h2>
+                        @if (isOwner)
+                        {
+                            <span class="tb-tools">
+                                <button type="button" title="Влево" disabled="@(colIndex == 0)" @onclick="() => MoveColumnAsync(col.Id, -1)">◀</button>
+                                <button type="button" title="Вправо" disabled="@(colIndex == board.Columns.Count - 1)" @onclick="() => MoveColumnAsync(col.Id, 1)">▶</button>
+                                <button type="button" title="Переименовать" @onclick="() => StartEdit(col)">✎</button>
+                                <button type="button" title="Удалить колонку" @onclick="() => DeleteColumnAsync(col.Id)">✕</button>
+                            </span>
+                        }
+                    }
+                </div>
+
+                @for (var ki = 0; ki < col.Cards.Count; ki++)
+                {
+                    var card = col.Cards[ki];
+                    var cardIndex = ki;
+
+                    <article class="tb-card">
+                        <strong>@card.Title</strong>
+                        <div class="tb-meta">
+                            @if (!string.IsNullOrEmpty(card.Label)) { <span class="tb-badge">@card.Label</span> }
+                            <span>приоритет @card.Priority</span>
+                            @if (card.AssigneeNick is not null) { <span>· @card.AssigneeNick</span> }
+                        </div>
+                        <div class="tb-tools">
+                            <button type="button" title="В предыдущую колонку" disabled="@(colIndex == 0)"
+                                    @onclick="() => MoveCardAsync(card.Id, board.Columns[colIndex - 1].Id, int.MaxValue)">◀</button>
+                            <button type="button" title="Выше" disabled="@(cardIndex == 0)"
+                                    @onclick="() => MoveCardAsync(card.Id, col.Id, cardIndex - 1)">▲</button>
+                            <button type="button" title="Ниже" disabled="@(cardIndex == col.Cards.Count - 1)"
+                                    @onclick="() => MoveCardAsync(card.Id, col.Id, cardIndex + 1)">▼</button>
+                            <button type="button" title="В следующую колонку" disabled="@(colIndex == board.Columns.Count - 1)"
+                                    @onclick="() => MoveCardAsync(card.Id, board.Columns[colIndex + 1].Id, int.MaxValue)">▶</button>
+                        </div>
+                    </article>
+                }
+
+                <form class="tb-add" @onsubmit="() => AddCardAsync(col.Id)">
+                    <input value="@GetNewTitle(col.Id)" @oninput="e => SetNewTitle(col.Id, e.Value?.ToString())"
+                           maxlength="200" placeholder="Новая карточка" />
+                    <button type="submit">+</button>
+                </form>
+            </section>
+        }
+
+        @if (isOwner)
+        {
+            <section class="tb-column tb-column-new">
+                <h2>Новая колонка</h2>
+                <form class="tb-add" @onsubmit="AddColumnAsync">
+                    <input value="@newColumnName" @oninput="e => newColumnName = e.Value?.ToString() ?? string.Empty"
+                           maxlength="60" placeholder="Название" />
+                    <button type="submit">+</button>
+                </form>
+            </section>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public int BoardId { get; set; }
+
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    private BoardView? board;
+    private bool loading = true;
+    private string? error;
+    private int userId;
+
+    private int? editingColumnId;
+    private string editName = "";
+    private string newColumnName = "";
+    private readonly Dictionary<int, string> newCardTitles = new();
+
+    // OnParametersSetAsync (а не OnInitialized): при переходе /board/1 → /board/2
+    // компонент переиспользуется, и данные нужно перезагрузить.
+    protected override async Task OnParametersSetAsync()
+    {
+        loading = true;
+        error = null;
+        editingColumnId = null;
+        var state = await AuthState;
+        userId = state.User.GetUserId();
+        await ReloadAsync();
+        loading = false;
+    }
+
+    private async Task ReloadAsync() => board = await Svc.GetBoardAsync(BoardId, userId);
+
+    // Единая обёртка: выполнить действие, показать понятную ошибку, перечитать доску.
+    private async Task RunAsync(Func<Task> action)
+    {
+        error = null;
+        try
+        {
+            await action();
+        }
+        catch (BoardException ex)
+        {
+            error = ex.Message;
+        }
+        await ReloadAsync();
+    }
+
+    private string GetNewTitle(int columnId) => newCardTitles.TryGetValue(columnId, out var v) ? v : "";
+    private void SetNewTitle(int columnId, string? value) => newCardTitles[columnId] = value ?? "";
+
+    private Task AddCardAsync(int columnId) => RunAsync(async () =>
+    {
+        await Svc.AddCardAsync(BoardId, userId, columnId, GetNewTitle(columnId));
+        newCardTitles[columnId] = "";
+    });
+
+    private Task MoveCardAsync(int cardId, int columnId, int index) =>
+        RunAsync(() => Svc.MoveCardAsync(BoardId, userId, cardId, columnId, index));
+
+    private Task AddColumnAsync() => RunAsync(async () =>
+    {
+        await Svc.AddColumnAsync(BoardId, userId, newColumnName);
+        newColumnName = "";
+    });
+
+    private void StartEdit(ColumnView col)
+    {
+        editingColumnId = col.Id;
+        editName = col.Name;
+    }
+
+    private void CancelEdit() => editingColumnId = null;
+
+    private Task SaveColumnNameAsync(int columnId) => RunAsync(async () =>
+    {
+        await Svc.RenameColumnAsync(BoardId, userId, columnId, editName);
+        editingColumnId = null;
+    });
+
+    private Task MoveColumnAsync(int columnId, int direction) =>
+        RunAsync(() => Svc.MoveColumnAsync(BoardId, userId, columnId, direction));
+
+    private Task DeleteColumnAsync(int columnId) =>
+        RunAsync(() => Svc.DeleteColumnAsync(BoardId, userId, columnId));
+}

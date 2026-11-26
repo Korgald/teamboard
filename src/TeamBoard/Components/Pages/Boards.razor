@@ -1,0 +1,93 @@
+@page "/boards"
+@attribute [Authorize]
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@inject BoardService Svc
+@inject NavigationManager Nav
+
+<PageTitle>Мои доски — TeamBoard</PageTitle>
+
+<h1>Мои доски</h1>
+
+@if (items is null)
+{
+    <p>Загрузка…</p>
+}
+else if (items.Count == 0)
+{
+    <p>У вас пока нет досок. Создайте свою или вступите по коду приглашения.</p>
+}
+else
+{
+    <ul class="tb-list">
+        @foreach (var b in items)
+        {
+            <li>
+                <a href="/board/@b.Id">@b.Name</a>
+                <span class="tb-badge">@(b.IsOwner ? "владелец" : "участник")</span>
+                <small>участников: @b.MembersCount</small>
+            </li>
+        }
+    </ul>
+}
+
+@if (error is not null)
+{
+    <p class="tb-error">@error</p>
+}
+
+<section class="tb-panel">
+    <h2>Новая доска</h2>
+    <form @onsubmit="CreateAsync">
+        <input @bind="newName" @bind:event="oninput" maxlength="60" placeholder="Название доски" />
+        <button type="submit">Создать</button>
+    </form>
+</section>
+
+<section class="tb-panel">
+    <h2>Вступить по коду</h2>
+    <form @onsubmit="JoinAsync">
+        <input @bind="joinCode" @bind:event="oninput" maxlength="6" placeholder="Код из 6 символов" />
+        <button type="submit">Вступить</button>
+    </form>
+</section>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    private List<BoardListItem>? items;
+    private string newName = "";
+    private string joinCode = "";
+    private string? error;
+    private int userId;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var state = await AuthState;
+        userId = state.User.GetUserId();
+        items = await Svc.GetMyBoardsAsync(userId);
+    }
+
+    private async Task CreateAsync()
+    {
+        error = null;
+        try
+        {
+            var id = await Svc.CreateBoardAsync(userId, newName);
+            Nav.NavigateTo($"/board/{id}");
+        }
+        catch (ArgumentException ex)
+        {
+            error = ex.Message;
+        }
+    }
+
+    private async Task JoinAsync()
+    {
+        error = null;
+        var (result, boardId) = await Svc.JoinByCodeAsync(userId, joinCode);
+        if (result == JoinResult.NotFound)
+            error = "Доска с таким кодом не найдена.";
+        else
+            Nav.NavigateTo($"/board/{boardId}");
+    }
+}
