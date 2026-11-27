@@ -25,3 +25,19 @@ body { font-family: system-ui, sans-serif; margin: 0; background: #f5f5f7; color
 .tb-add { display: flex; gap: .3rem; margin-top: .4rem; }
 .tb-add input { flex: 1; min-width: 0; }
 .tb-column-new { background: transparent; border: 2px dashed #c4c7cf; }
+
+/* Этап 3: редактор карточки, приоритеты, сроки */
+.tb-card-title { background: none; border: 0; padding: 0; font: inherit; font-weight: 700; text-align: left; cursor: pointer; color: inherit; }
+.tb-card-title:hover { text-decoration: underline; }
+.tb-prio { border-radius: .6rem; padding: 0 .5rem; font-size: .8rem; margin: 0 .2rem; }
+.tb-p1 { background: #dbeafe; }
+.tb-p2 { background: #fef3c7; }
+.tb-p3 { background: #fee2e2; color: #991b1b; }
+.tb-due { font-size: .8rem; margin: 0 .2rem; }
+.tb-overdue { color: #b91c1c; font-weight: 600; }
+.tb-modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; z-index: 1000; }
+.tb-modal { background: #fff; border-radius: .6rem; padding: 1rem 1.2rem; width: min(520px, 92vw); max-height: 90vh; overflow: auto; }
+.tb-modal h2 { margin-top: 0; }
+.tb-modal label { display: block; margin: .6rem 0 0; font-size: .9rem; }
+.tb-modal input, .tb-modal select, .tb-modal textarea { display: block; width: 100%; box-sizing: border-box; margin-top: .2rem; }
+.tb-modal-actions { margin-top: 1rem; display: flex; gap: .5rem; }

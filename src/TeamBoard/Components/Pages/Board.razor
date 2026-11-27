@@ -1,6 +1,7 @@
 @page "/board/{BoardId:int}"
 @attribute [Authorize]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
+@using System.Globalization
 @inject BoardService Svc
 
 <PageTitle>@(board?.Name ?? "Доска") — TeamBoard</PageTitle>
@@ -47,7 +48,7 @@ else
                     @if (editingColumnId == col.Id)
                     {
                         <form @onsubmit="() => SaveColumnNameAsync(col.Id)">
-                            <input value="@editName" @oninput="e => editName = e.Value?.ToString() ?? string.Empty" maxlength="60" />
+                            <input @bind="editName" @bind:event="oninput" maxlength="60" />
                             <button type="submit">OK</button>
                             <button type="button" @onclick="CancelEdit">Отмена</button>
                         </form>
@@ -73,10 +74,15 @@ else
                     var cardIndex = ki;
 
                     <article class="tb-card">
-                        <strong>@card.Title</strong>
+                        <button type="button" class="tb-card-title" title="Открыть редактор"
+                                @onclick="() => OpenEditorAsync(card.Id)">@card.Title</button>
                         <div class="tb-meta">
                             @if (!string.IsNullOrEmpty(card.Label)) { <span class="tb-badge">@card.Label</span> }
-                            <span>приоритет @card.Priority</span>
+                            @if (card.Priority > 0) { <span class="@PriorityClass(card.Priority)">@PriorityName(card.Priority)</span> }
+                            @if (card.DueDate is DateOnly due)
+                            {
+                                <span class="@(due < today ? "tb-due tb-overdue" : "tb-due")">до @due.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)</span>
+                            }
                             @if (card.AssigneeNick is not null) { <span>· @card.AssigneeNick</span> }
                         </div>
                         <div class="tb-tools">
@@ -105,13 +111,68 @@ else
             <section class="tb-column tb-column-new">
                 <h2>Новая колонка</h2>
                 <form class="tb-add" @onsubmit="AddColumnAsync">
-                    <input value="@newColumnName" @oninput="e => newColumnName = e.Value?.ToString() ?? string.Empty"
-                           maxlength="60" placeholder="Название" />
+                    <input @bind="newColumnName" @bind:event="oninput" maxlength="60" placeholder="Название" />
                     <button type="submit">+</button>
                 </form>
             </section>
         }
     </div>
+
+    @if (editing is not null)
+    {
+        <div class="tb-modal-backdrop" @onclick="CloseEditor">
+            <div class="tb-modal" @onclick:stopPropagation="true">
+                <h2>Карточка</h2>
+                <form @onsubmit="SaveCardAsync">
+                    <label>Название
+                        <input @bind="editTitle" @bind:event="oninput" maxlength="200" />
+                    </label>
+                    <label>Описание
+                        <textarea rows="4" maxlength="4000" @bind="editDescription" @bind:event="oninput"></textarea>
+                    </label>
+                    <label>Исполнитель
+                        <select @bind="editAssignee">
+                            <option value="">— не назначен —</option>
+                            @foreach (var m in board.Members)
+                            {
+                                <option value="@m.UserId">@m.Nick</option>
+                            }
+                        </select>
+                    </label>
+                    <label>Срок
+                        <input type="date" value="@editDue" @onchange="e => editDue = e.Value?.ToString() ?? string.Empty" />
+                    </label>
+                    <label>Метка
+                        <input list="tb-labels" @bind="editLabel" @bind:event="oninput" maxlength="32" />
+                        <datalist id="tb-labels">
+                            @foreach (var l in KnownLabels())
+                            {
+                                <option value="@l"></option>
+                            }
+                        </datalist>
+                    </label>
+                    <label>Приоритет
+                        <select @bind="editPriority">
+                            @for (var p = 0; p <= 3; p++)
+                            {
+                                <option value="@p">@PriorityName(p)</option>
+                            }
+                        </select>
+                    </label>
+
+                    @if (editError is not null)
+                    {
+                        <p class="tb-error">@editError</p>
+                    }
+
+                    <div class="tb-modal-actions">
+                        <button type="submit">Сохранить</button>
+                        <button type="button" @onclick="CloseEditor">Отмена</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    }
 }
 
 @code {
@@ -123,11 +184,23 @@ else
     private bool loading = true;
     private string? error;
     private int userId;
+    private DateOnly today;
 
+    // Переименование колонки / новая колонка / новые карточки
     private int? editingColumnId;
     private string editName = "";
     private string newColumnName = "";
     private readonly Dictionary<int, string> newCardTitles = new();
+
+    // Редактор карточки (все поля формы — строки/числа, разбор и проверка — при сохранении)
+    private CardEdit? editing;
+    private string editTitle = "";
+    private string editDescription = "";
+    private string editAssignee = "";   // "" = не назначен, иначе Id участника
+    private string editDue = "";        // "" или yyyy-MM-dd (формат <input type="date">)
+    private string editLabel = "";
+    private int editPriority;
+    private string? editError;
 
     // OnParametersSetAsync (а не OnInitialized): при переходе /board/1 → /board/2
     // компонент переиспользуется, и данные нужно перезагрузить.
@@ -136,6 +209,8 @@ else
         loading = true;
         error = null;
         editingColumnId = null;
+        editing = null;
+        today = DateOnly.FromDateTime(DateTime.Now);
         var state = await AuthState;
         userId = state.User.GetUserId();
         await ReloadAsync();
@@ -159,6 +234,28 @@ else
         await ReloadAsync();
     }
 
+    private static string PriorityName(int p) => p switch
+    {
+        1 => "низкий",
+        2 => "средний",
+        3 => "высокий",
+        _ => "нет",
+    };
+
+    private static string PriorityClass(int p) => $"tb-prio tb-p{p}";
+
+    private IEnumerable<string> KnownLabels() =>
+        board is null
+            ? Enumerable.Empty<string>()
+            : board.Columns.SelectMany(c => c.Cards)
+                .Select(c => c.Label)
+                .Where(l => !string.IsNullOrEmpty(l))
+                .Select(l => l!)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(l => l, StringComparer.OrdinalIgnoreCase);
+
+    // ---- карточки ----
+
     private string GetNewTitle(int columnId) => newCardTitles.TryGetValue(columnId, out var v) ? v : "";
     private void SetNewTitle(int columnId, string? value) => newCardTitles[columnId] = value ?? "";
 
@@ -170,6 +267,63 @@ else
 
     private Task MoveCardAsync(int cardId, int columnId, int index) =>
         RunAsync(() => Svc.MoveCardAsync(BoardId, userId, cardId, columnId, index));
+
+    private async Task OpenEditorAsync(int cardId)
+    {
+        error = null;
+        editError = null;
+        var card = await Svc.GetCardAsync(BoardId, userId, cardId);
+        if (card is null)
+        {
+            error = "Карточка не найдена (возможно, её уже удалили).";
+            await ReloadAsync();
+            return;
+        }
+
+        editing = card;
+        editTitle = card.Title;
+        editDescription = card.Description ?? "";
+        editAssignee = card.AssigneeId?.ToString() ?? "";
+        editDue = card.DueDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "";
+        editLabel = card.Label ?? "";
+        editPriority = card.Priority;
+    }
+
+    private void CloseEditor() => editing = null;
+
+    private async Task SaveCardAsync()
+    {
+        if (editing is null) return;
+        editError = null;
+
+        DateOnly? due = null;
+        if (!string.IsNullOrWhiteSpace(editDue))
+        {
+            if (!DateOnly.TryParseExact(editDue, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var parsed))
+            {
+                editError = "Некорректная дата.";
+                return;
+            }
+            due = parsed;
+        }
+
+        int? assignee = int.TryParse(editAssignee, out var assigneeId) ? assigneeId : null;
+
+        try
+        {
+            await Svc.UpdateCardAsync(BoardId, userId,
+                new CardEdit(editing.Id, editTitle, editDescription, assignee, due, editLabel, editPriority));
+            editing = null;   // успех — закрываем окно
+        }
+        catch (BoardException ex)
+        {
+            editError = ex.Message;   // ошибка показывается внутри окна, данные формы сохраняются
+        }
+        await ReloadAsync();
+    }
+
+    // ---- колонки ----
 
     private Task AddColumnAsync() => RunAsync(async () =>
     {

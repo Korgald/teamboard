@@ -367,4 +367,101 @@ public class BoardService
             : $"переместил(а) карточку «{card.Title}» в колонку «{target.Name}»");
         await db.SaveChangesAsync();
     }
+
+    // ================= Этап 3: редактор карточки =================
+
+    /// <summary>Свежие данные карточки для редактора; null — нет доступа или карточки нет.</summary>
+    public async Task<CardEdit?> GetCardAsync(int boardId, int userId, int cardId)
+    {
+        await using var db = await _factory.CreateDbContextAsync();
+
+        var isMember = await db.BoardMembers.AnyAsync(m => m.BoardId == boardId && m.UserId == userId);
+        if (!isMember) return null;
+
+        return await db.Cards.AsNoTracking()
+            .Where(c => c.Id == cardId && c.BoardId == boardId && c.DeletedAt == null)
+            .Select(c => new CardEdit(c.Id, c.Title, c.Description, c.AssigneeId, c.DueDate, c.Label, c.Priority))
+            .FirstOrDefaultAsync();
+    }
+
+    /// <summary>
+    /// Сохраняет правки карточки. Проверки делаются здесь, а не только в форме:
+    /// интерфейсу доверять нельзя. Конфликты правок — last-write-wins (осознанное упрощение).
+    /// </summary>
+    public async Task UpdateCardAsync(int boardId, int userId, CardEdit input)
+    {
+        var title = ValidateName(input.Title, "Название карточки", 200);
+
+        var description = string.IsNullOrWhiteSpace(input.Description) ? null : input.Description.Trim();
+        if (description is { Length: > 4000 })
+            throw new BoardException("Описание: не больше 4000 символов.");
+
+        var label = string.IsNullOrWhiteSpace(input.Label) ? null : input.Label.Trim();
+        if (label is { Length: > 32 })
+            throw new BoardException("Метка: не больше 32 символов.");
+
+        if (input.Priority is < 0 or > 3)
+            throw new BoardException("Приоритет: число от 0 до 3.");
+
+        await using var db = await _factory.CreateDbContextAsync();
+        var (_, user) = await RequireMemberAsync(db, boardId, userId);
+
+        var card = await db.Cards.FirstOrDefaultAsync(c => c.Id == input.Id && c.BoardId == boardId && c.DeletedAt == null)
+                   ?? throw new BoardException("Карточка не найдена (возможно, её уже удалили).");
+
+        // Исполнитель обязан быть участником ЭТОЙ доски — проверяем на сервере.
+        string? assigneeNick = null;
+        if (input.AssigneeId is int assigneeId)
+        {
+            assigneeNick = await db.BoardMembers
+                .Where(m => m.BoardId == boardId && m.UserId == assigneeId)
+                .Select(m => m.User.Nick)
+                .FirstOrDefaultAsync()
+                ?? throw new BoardException("Исполнитель должен быть участником доски.");
+        }
+
+        var oldTitle = card.Title;
+        var changes = new List<string>();
+
+        if (card.Title != title)
+        {
+            changes.Add($"название → «{title}»");
+            card.Title = title;
+        }
+        if (card.Description != description)
+        {
+            changes.Add("описание");
+            card.Description = description;
+        }
+        if (card.AssigneeId != input.AssigneeId)
+        {
+            changes.Add($"исполнитель → {assigneeNick ?? "не назначен"}");
+            card.AssigneeId = input.AssigneeId;
+        }
+        if (card.DueDate != input.DueDate)
+        {
+            changes.Add("срок → " + (input.DueDate?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) ?? "нет"));
+            card.DueDate = input.DueDate;
+        }
+        if (card.Label != label)
+        {
+            changes.Add($"метка → {label ?? "нет"}");
+            card.Label = label;
+        }
+        if (card.Priority != input.Priority)
+        {
+            changes.Add($"приоритет → {input.Priority}");
+            card.Priority = input.Priority;
+        }
+
+        if (changes.Count == 0) return;   // ничего не поменялось — не пишем ни карточку, ни журнал
+
+        card.UpdatedAt = DateTime.UtcNow;
+
+        var message = $"изменил(а) карточку «{oldTitle}»: {string.Join(", ", changes)}";
+        if (message.Length > 500) message = message[..499] + "…";   // колонка Message — 500 символов
+        AddActivity(db, boardId, user, message);
+
+        await db.SaveChangesAsync();   // карточка и журнал — одной транзакцией
+    }
 }
