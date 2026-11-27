@@ -41,3 +41,10 @@ body { font-family: system-ui, sans-serif; margin: 0; background: #f5f5f7; color
 .tb-modal label { display: block; margin: .6rem 0 0; font-size: .9rem; }
 .tb-modal input, .tb-modal select, .tb-modal textarea { display: block; width: 100%; box-sizing: border-box; margin-top: .2rem; }
 .tb-modal-actions { margin-top: 1rem; display: flex; gap: .5rem; }
+
+/* Этап 4: плашка отмены удаления, история */
+.tb-toast { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); background: #1f2937; color: #fff; padding: .6rem 1rem; border-radius: .5rem; z-index: 1100; box-shadow: 0 4px 12px rgba(0,0,0,.3); }
+.tb-toast button { margin-left: .6rem; cursor: pointer; }
+.tb-history ul { list-style: none; padding: 0; margin: 0; }
+.tb-history li { padding: .25rem 0; border-bottom: 1px solid #eee; font-size: .9rem; }
+.tb-history h2 { margin-top: 0; font-size: 1.1rem; }

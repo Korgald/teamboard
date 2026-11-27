@@ -25,6 +25,7 @@ builder.Services.AddAuthorization();
 builder.Services.AddCascadingAuthenticationState();
 
 builder.Services.AddScoped<BoardService>();
+builder.Services.AddHostedService<CardPurgeService>();   // очистка мягко удалённых карточек
 
 var app = builder.Build();
 

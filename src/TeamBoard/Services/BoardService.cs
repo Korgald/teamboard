@@ -464,4 +464,83 @@ public class BoardService
 
         await db.SaveChangesAsync();   // карточка и журнал — одной транзакцией
     }
+
+    // ================= Этап 4: мягкое удаление, отмена, история =================
+
+    /// <summary>Сколько секунд можно отменить удаление. Столько же — до физической очистки.</summary>
+    public static readonly TimeSpan UndoWindow = TimeSpan.FromSeconds(5);
+
+    public async Task DeleteCardAsync(int boardId, int userId, int cardId)
+    {
+        await using var db = await _factory.CreateDbContextAsync();
+        var (_, user) = await RequireMemberAsync(db, boardId, userId);
+
+        var card = await db.Cards.FirstOrDefaultAsync(c => c.Id == cardId && c.BoardId == boardId && c.DeletedAt == null)
+                   ?? throw new BoardException("Карточка не найдена (возможно, её уже удалили).");
+
+        var now = DateTime.UtcNow;
+        card.DeletedAt = now;   // мягкое удаление: строка остаётся, но во всех выборках отфильтрована
+        card.UpdatedAt = now;
+        AddActivity(db, boardId, user, $"удалил(а) карточку «{card.Title}»");
+        await db.SaveChangesAsync();
+    }
+
+    public async Task RestoreCardAsync(int boardId, int userId, int cardId)
+    {
+        await using var db = await _factory.CreateDbContextAsync();
+        var (_, user) = await RequireMemberAsync(db, boardId, userId);
+
+        var card = await db.Cards.FirstOrDefaultAsync(c => c.Id == cardId && c.BoardId == boardId && c.DeletedAt != null)
+                   ?? throw new BoardException("Карточку уже не вернуть: она удалена окончательно.");
+
+        // Окно отмены проверяем на сервере, а не только таймером в браузере (+1 с на задержку сети).
+        if (DateTime.UtcNow - card.DeletedAt!.Value > UndoWindow + TimeSpan.FromSeconds(1))
+            throw new BoardException("Время на отмену удаления истекло.");
+
+        var siblings = await db.Cards
+            .Where(c => c.ColumnId == card.ColumnId && c.DeletedAt == null)
+            .OrderBy(c => c.Position)
+            .ToListAsync();
+
+        card.DeletedAt = null;
+        card.UpdatedAt = DateTime.UtcNow;
+
+        // Пока карточка была «удалена», на её позицию мог встать другой элемент.
+        // Если позиции совпали — вставляем карточку перед ним и перенумеровываем колонку.
+        if (siblings.Any(s => s.Position == card.Position))
+        {
+            var index = siblings.FindIndex(s => s.Position >= card.Position);
+            var ordered = new List<Card>(siblings);
+            ordered.Insert(index, card);
+            Positions.Renumber(ordered, (c, pos) => c.Position = pos);
+        }
+
+        AddActivity(db, boardId, user, $"вернул(а) карточку «{card.Title}»");
+
+        try
+        {
+            await db.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // Фоновая очистка успела удалить строку между чтением и сохранением.
+            throw new BoardException("Карточку уже не вернуть: она удалена окончательно.");
+        }
+    }
+
+    /// <summary>Последние события доски, новые сверху. Запрос идёт по индексу Activities(BoardId, CreatedAt).</summary>
+    public async Task<List<ActivityView>> GetActivitiesAsync(int boardId, int userId, int take = 30)
+    {
+        await using var db = await _factory.CreateDbContextAsync();
+
+        var isMember = await db.BoardMembers.AnyAsync(m => m.BoardId == boardId && m.UserId == userId);
+        if (!isMember) return new List<ActivityView>();
+
+        return await db.Activities.AsNoTracking()
+            .Where(a => a.BoardId == boardId)
+            .OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id)
+            .Take(take)
+            .Select(a => new ActivityView(a.ActorNick, a.Message, a.CreatedAt))
+            .ToListAsync();
+    }
 }

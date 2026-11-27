@@ -2,6 +2,7 @@
 @attribute [Authorize]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using System.Globalization
+@implements IDisposable
 @inject BoardService Svc
 
 <PageTitle>@(board?.Name ?? "Доска") — TeamBoard</PageTitle>
@@ -94,6 +95,7 @@ else
                                     @onclick="() => MoveCardAsync(card.Id, col.Id, cardIndex + 1)">▼</button>
                             <button type="button" title="В следующую колонку" disabled="@(colIndex == board.Columns.Count - 1)"
                                     @onclick="() => MoveCardAsync(card.Id, board.Columns[colIndex + 1].Id, int.MaxValue)">▶</button>
+                            <button type="button" title="Удалить карточку" @onclick="() => DeleteCardAsync(card.Id, card.Title)">🗑</button>
                         </div>
                     </article>
                 }
@@ -117,6 +119,34 @@ else
             </section>
         }
     </div>
+
+    @if (undoTitle is not null)
+    {
+        <div class="tb-toast">
+            Карточка «@undoTitle» удалена.
+            <button type="button" @onclick="UndoDeleteAsync">Отменить (@undoSeconds)</button>
+        </div>
+    }
+
+    <section class="tb-panel tb-history">
+        <h2>История</h2>
+        @if (activities.Count == 0)
+        {
+            <p class="tb-meta">Пока пусто.</p>
+        }
+        else
+        {
+            <ul>
+                @foreach (var a in activities)
+                {
+                    <li>
+                        <span class="tb-meta">@ToLocal(a.CreatedAt).ToString("dd.MM HH:mm", CultureInfo.InvariantCulture)</span>
+                        <strong>@a.ActorNick</strong> @a.Message
+                    </li>
+                }
+            </ul>
+        }
+    </section>
 
     @if (editing is not null)
     {
@@ -185,6 +215,13 @@ else
     private string? error;
     private int userId;
     private DateOnly today;
+    private List<ActivityView> activities = new();
+
+    // Отмена удаления: карточка, таймер обратного отсчёта
+    private CancellationTokenSource? undoCts;
+    private int undoCardId;
+    private string? undoTitle;      // null — плашки нет
+    private int undoSeconds;
 
     // Переименование колонки / новая колонка / новые карточки
     private int? editingColumnId;
@@ -210,6 +247,8 @@ else
         error = null;
         editingColumnId = null;
         editing = null;
+        undoCts?.Cancel();
+        undoTitle = null;
         today = DateOnly.FromDateTime(DateTime.Now);
         var state = await AuthState;
         userId = state.User.GetUserId();
@@ -217,7 +256,16 @@ else
         loading = false;
     }
 
-    private async Task ReloadAsync() => board = await Svc.GetBoardAsync(BoardId, userId);
+    private async Task ReloadAsync()
+    {
+        board = await Svc.GetBoardAsync(BoardId, userId);
+        activities = board is null
+            ? new List<ActivityView>()
+            : await Svc.GetActivitiesAsync(BoardId, userId);
+    }
+
+    // Время в БД хранится в UTC; показываем в часовом поясе сервера (ограничение: не браузера).
+    private static DateTime ToLocal(DateTime utc) => DateTime.SpecifyKind(utc, DateTimeKind.Utc).ToLocalTime();
 
     // Единая обёртка: выполнить действие, показать понятную ошибку, перечитать доску.
     private async Task RunAsync(Func<Task> action)
@@ -321,6 +369,75 @@ else
             editError = ex.Message;   // ошибка показывается внутри окна, данные формы сохраняются
         }
         await ReloadAsync();
+    }
+
+    // ---- удаление карточки и отмена ----
+
+    private async Task DeleteCardAsync(int cardId, string title)
+    {
+        error = null;
+        try
+        {
+            await Svc.DeleteCardAsync(BoardId, userId, cardId);
+        }
+        catch (BoardException ex)
+        {
+            error = ex.Message;
+            await ReloadAsync();
+            return;
+        }
+        await ReloadAsync();
+        StartUndo(cardId, title);
+    }
+
+    private void StartUndo(int cardId, string title)
+    {
+        undoCts?.Cancel();
+        undoCts?.Dispose();
+        undoCts = new CancellationTokenSource();
+        undoCardId = cardId;
+        undoTitle = title;
+        undoSeconds = (int)BoardService.UndoWindow.TotalSeconds;
+        _ = CountdownAsync(undoCts.Token);   // запускаем и не ждём: обновляет плашку раз в секунду
+    }
+
+    private async Task CountdownAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (undoSeconds > 0)
+            {
+                await Task.Delay(1000, ct);
+                await InvokeAsync(() =>
+                {
+                    undoSeconds--;
+                    StateHasChanged();
+                });
+            }
+            await InvokeAsync(() =>
+            {
+                undoTitle = null;   // время вышло: фоновая очистка удалит карточку окончательно
+                StateHasChanged();
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // отсчёт прерван: нажали «Отменить» или начали новый
+        }
+    }
+
+    private async Task UndoDeleteAsync()
+    {
+        var id = undoCardId;
+        undoCts?.Cancel();
+        undoTitle = null;
+        await RunAsync(() => Svc.RestoreCardAsync(BoardId, userId, id));
+    }
+
+    public void Dispose()
+    {
+        undoCts?.Cancel();
+        undoCts?.Dispose();
     }
 
     // ---- колонки ----
