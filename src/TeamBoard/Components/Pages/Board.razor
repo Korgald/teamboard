@@ -4,6 +4,8 @@
 @using System.Globalization
 @implements IDisposable
 @inject BoardService Svc
+@inject BoardEvents Events
+@inject PresenceService Presence
 
 <PageTitle>@(board?.Name ?? "Доска") — TeamBoard</PageTitle>
 
@@ -26,10 +28,10 @@ else
         · Код приглашения: <code>@board.InviteCode</code>
     </p>
     <p class="tb-meta">
-        Участники:
+        Участники <small>(зелёная рамка — сейчас на доске)</small>:
         @foreach (var m in board.Members)
         {
-            <span class="tb-chip"><span class="tb-dot" style="background:@m.Color"></span>@m.Nick@(m.IsOwner ? " ★" : "")</span>
+            <span class="@ChipClass(m.UserId)"><span class="tb-dot" style="background:@m.Color"></span>@m.Nick@(m.IsOwner ? " ★" : "")</span>
         }
     </p>
 
@@ -37,6 +39,38 @@ else
     {
         <p class="tb-error">@error</p>
     }
+
+    <div class="tb-filters">
+        <input type="search" @bind="searchText" @bind:event="oninput" placeholder="Поиск по карточкам…" />
+        <select @bind="filterAssignee">
+            <option value="">Все исполнители</option>
+            <option value="@MeKey">Мои карточки</option>
+            <option value="@NoneKey">Без исполнителя</option>
+            @foreach (var m in board.Members)
+            {
+                <option value="@m.Nick">@m.Nick</option>
+            }
+        </select>
+        <select @bind="filterPriority">
+            <option value="0">Любой приоритет</option>
+            <option value="1">Не ниже: низкий</option>
+            <option value="2">Не ниже: средний</option>
+            <option value="3">Только высокий</option>
+        </select>
+        <select @bind="filterLabel">
+            <option value="">Все метки</option>
+            @foreach (var l in KnownLabels())
+            {
+                <option value="@l">@l</option>
+            }
+        </select>
+        <label><input type="checkbox" @bind="filterOverdue" /> просрочено</label>
+        @if (FiltersActive)
+        {
+            <button type="button" @onclick="ResetFilters">Сбросить</button>
+            <span class="tb-meta">Показано @VisibleCards из @TotalCards</span>
+        }
+    </div>
 
     <div class="tb-columns">
         @for (var ci = 0; ci < board.Columns.Count; ci++)
@@ -56,7 +90,7 @@ else
                     }
                     else
                     {
-                        <h2>@col.Name <small>(@col.Cards.Count)</small></h2>
+                        <h2>@col.Name <small>(@ColumnCount(col))</small></h2>
                         @if (isOwner)
                         {
                             <span class="tb-tools">
@@ -73,6 +107,10 @@ else
                 {
                     var card = col.Cards[ki];
                     var cardIndex = ki;
+                    if (!Matches(card))
+                    {
+                        continue;   // карточка скрыта фильтром; индексы кнопок считаются по полному списку
+                    }
 
                     <article class="tb-card">
                         <button type="button" class="tb-card-title" title="Открыть редактор"
@@ -217,6 +255,22 @@ else
     private DateOnly today;
     private List<ActivityView> activities = new();
 
+    // Real-time и присутствие
+    private readonly Guid connectionId = Guid.NewGuid();   // идентификатор этой вкладки (экземпляра компонента)
+    private IDisposable? subscription;
+    private int? subscribedBoardId;
+    private string myNick = "";
+    private string myColor = "#888888";
+
+    // Фильтры и поиск: работают по уже загруженным данным, без запросов к БД
+    private const string MeKey = "#me";        // символ «#» нельзя в нике, поэтому ключи не пересекутся с никами
+    private const string NoneKey = "#none";
+    private string searchText = "";
+    private string filterAssignee = "";
+    private int filterPriority;
+    private string filterLabel = "";
+    private bool filterOverdue;
+
     // Отмена удаления: карточка, таймер обратного отсчёта
     private CancellationTokenSource? undoCts;
     private int undoCardId;
@@ -252,7 +306,10 @@ else
         today = DateOnly.FromDateTime(DateTime.Now);
         var state = await AuthState;
         userId = state.User.GetUserId();
+        myNick = state.User.Identity?.Name ?? "";
+        myColor = state.User.FindFirst("color")?.Value ?? "#888888";
         await ReloadAsync();
+        Attach();
         loading = false;
     }
 
@@ -371,6 +428,101 @@ else
         await ReloadAsync();
     }
 
+    // ---- real-time и присутствие ----
+
+    // Подписываемся на события ЭТОЙ доски и объявляем, что мы на ней. Только если доска доступна.
+    private void Attach()
+    {
+        if (board is null)
+        {
+            Detach();
+            return;
+        }
+        if (subscribedBoardId == BoardId) return;
+
+        Detach();
+        subscription = Events.Subscribe(BoardId, OnBoardEventAsync);
+        Presence.Join(BoardId, connectionId, new PresenceUser(userId, myNick, myColor));
+        subscribedBoardId = BoardId;
+    }
+
+    private void Detach()
+    {
+        subscription?.Dispose();
+        subscription = null;
+        if (subscribedBoardId is int id)
+        {
+            Presence.Leave(id, connectionId);
+            subscribedBoardId = null;
+        }
+    }
+
+    // Обработчик вызывается из потока другого пользователя, поэтому всё — через InvokeAsync.
+    private Task OnBoardEventAsync(BoardEventKind kind) => InvokeAsync(async () =>
+    {
+        if (kind == BoardEventKind.DataChanged)
+            await ReloadAsync();   // перечитываем данные; для присутствия БД не нужна
+        StateHasChanged();
+    });
+
+    private string ChipClass(int memberUserId) =>
+        Presence.GetOnline(BoardId).Any(u => u.UserId == memberUserId) ? "tb-chip tb-online" : "tb-chip";
+
+    // ---- фильтры и поиск ----
+
+    private bool FiltersActive =>
+        !string.IsNullOrWhiteSpace(searchText) || filterAssignee != "" || filterPriority != 0
+        || filterLabel != "" || filterOverdue;
+
+    private int TotalCards => board?.Columns.Sum(c => c.Cards.Count) ?? 0;
+    private int VisibleCards => board?.Columns.Sum(c => c.Cards.Count(Matches)) ?? 0;
+
+    private string ColumnCount(ColumnView col) =>
+        FiltersActive ? $"{col.Cards.Count(Matches)}/{col.Cards.Count}" : col.Cards.Count.ToString();
+
+    private bool Matches(CardView c)
+    {
+        var q = searchText.Trim();
+        if (q.Length > 0 && !(Has(c.Title, q) || Has(c.Description, q) || Has(c.Label, q) || Has(c.AssigneeNick, q)))
+            return false;
+
+        if (filterAssignee == NoneKey)
+        {
+            if (c.AssigneeNick is not null) return false;
+        }
+        else if (filterAssignee == MeKey)
+        {
+            if (!string.Equals(c.AssigneeNick, myNick, StringComparison.OrdinalIgnoreCase)) return false;
+        }
+        else if (filterAssignee != "" && !string.Equals(c.AssigneeNick, filterAssignee, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (c.Priority < filterPriority) return false;
+
+        if (filterLabel != "" && !string.Equals(c.Label, filterLabel, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (filterOverdue && !(c.DueDate is DateOnly due && due < today))
+            return false;
+
+        return true;
+    }
+
+    // OrdinalIgnoreCase сравнивает без учёта регистра и для кириллицы (в отличие от NOCASE в SQLite).
+    private static bool Has(string? value, string q) =>
+        value?.Contains(q, StringComparison.OrdinalIgnoreCase) == true;
+
+    private void ResetFilters()
+    {
+        searchText = "";
+        filterAssignee = "";
+        filterPriority = 0;
+        filterLabel = "";
+        filterOverdue = false;
+    }
+
     // ---- удаление карточки и отмена ----
 
     private async Task DeleteCardAsync(int cardId, string title)
@@ -438,6 +590,7 @@ else
     {
         undoCts?.Cancel();
         undoCts?.Dispose();
+        Detach();   // отписка от событий и выход из списка «онлайн»
     }
 
     // ---- колонки ----

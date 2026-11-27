@@ -25,7 +25,13 @@ public class BoardService
     private const string Alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
     private readonly IDbContextFactory<AppDbContext> _factory;
-    public BoardService(IDbContextFactory<AppDbContext> factory) => _factory = factory;
+    private readonly BoardEvents _events;
+
+    public BoardService(IDbContextFactory<AppDbContext> factory, BoardEvents events)
+    {
+        _factory = factory;
+        _events = events;
+    }
 
     public static string NewInviteCode()
     {
@@ -127,6 +133,7 @@ public class BoardService
         try
         {
             await db.SaveChangesAsync();
+            _events.Raise(board.Id);
         }
         catch (DbUpdateException ex) when (DbErrors.IsUniqueViolation(ex))
         {
@@ -235,6 +242,7 @@ public class BoardService
         db.Columns.Add(new BoardColumn { BoardId = boardId, Name = name, Position = last + Positions.Step });
         AddActivity(db, boardId, user, $"добавил(а) колонку «{name}»");
         await db.SaveChangesAsync();
+        _events.Raise(boardId);
     }
 
     public async Task RenameColumnAsync(int boardId, int userId, int columnId, string name)
@@ -251,6 +259,7 @@ public class BoardService
         column.Name = name;
         AddActivity(db, boardId, user, $"переименовал(а) колонку «{old}» в «{name}»");
         await db.SaveChangesAsync();
+        _events.Raise(boardId);
     }
 
     public async Task MoveColumnAsync(int boardId, int userId, int columnId, int direction)
@@ -269,6 +278,7 @@ public class BoardService
         (columns[i].Position, columns[j].Position) = (columns[j].Position, columns[i].Position);
         AddActivity(db, boardId, user, $"изменил(а) порядок колонок: «{columns[i].Name}» и «{columns[j].Name}»");
         await db.SaveChangesAsync();
+        _events.Raise(boardId);
     }
 
     public async Task DeleteColumnAsync(int boardId, int userId, int columnId)
@@ -287,6 +297,7 @@ public class BoardService
         db.Columns.Remove(column);
         AddActivity(db, boardId, user, $"удалил(а) колонку «{column.Name}»");
         await db.SaveChangesAsync();
+        _events.Raise(boardId);
     }
 
     public async Task AddCardAsync(int boardId, int userId, int columnId, string title)
@@ -313,6 +324,7 @@ public class BoardService
         });
         AddActivity(db, boardId, user, $"добавил(а) карточку «{title}» в «{column.Name}»");
         await db.SaveChangesAsync();
+        _events.Raise(boardId);
     }
 
     /// <summary>
@@ -366,6 +378,7 @@ public class BoardService
             ? $"изменил(а) порядок карточки «{card.Title}» в колонке «{target.Name}»"
             : $"переместил(а) карточку «{card.Title}» в колонку «{target.Name}»");
         await db.SaveChangesAsync();
+        _events.Raise(boardId);
     }
 
     // ================= Этап 3: редактор карточки =================
@@ -463,6 +476,7 @@ public class BoardService
         AddActivity(db, boardId, user, message);
 
         await db.SaveChangesAsync();   // карточка и журнал — одной транзакцией
+        _events.Raise(boardId);
     }
 
     // ================= Этап 4: мягкое удаление, отмена, история =================
@@ -483,6 +497,7 @@ public class BoardService
         card.UpdatedAt = now;
         AddActivity(db, boardId, user, $"удалил(а) карточку «{card.Title}»");
         await db.SaveChangesAsync();
+        _events.Raise(boardId);
     }
 
     public async Task RestoreCardAsync(int boardId, int userId, int cardId)
@@ -520,6 +535,7 @@ public class BoardService
         try
         {
             await db.SaveChangesAsync();
+            _events.Raise(boardId);
         }
         catch (DbUpdateConcurrencyException)
         {

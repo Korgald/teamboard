@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Components.Server;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.EntityFrameworkCore;
 using TeamBoard.Components;
@@ -26,6 +27,14 @@ builder.Services.AddCascadingAuthenticationState();
 
 builder.Services.AddScoped<BoardService>();
 builder.Services.AddHostedService<CardPurgeService>();   // очистка мягко удалённых карточек
+
+// Real-time: шина событий и присутствие — по одному экземпляру на всё приложение.
+builder.Services.AddSingleton<BoardEvents>();
+builder.Services.AddSingleton<PresenceService>();
+
+// Сколько сервер держит «оборванный» circuit (по умолчанию 3 минуты). От этого зависит,
+// как быстро человек с пропавшей сетью исчезнет из списка «онлайн».
+builder.Services.Configure<CircuitOptions>(o => o.DisconnectedCircuitRetentionPeriod = TimeSpan.FromSeconds(60));
 
 var app = builder.Build();
 

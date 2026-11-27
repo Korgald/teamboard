@@ -48,3 +48,8 @@ body { font-family: system-ui, sans-serif; margin: 0; background: #f5f5f7; color
 .tb-history ul { list-style: none; padding: 0; margin: 0; }
 .tb-history li { padding: .25rem 0; border-bottom: 1px solid #eee; font-size: .9rem; }
 .tb-history h2 { margin-top: 0; font-size: 1.1rem; }
+
+/* Этап 5: присутствие, фильтры */
+.tb-online { outline: 2px solid #16a34a; border-radius: .6rem; padding: 0 .35rem; }
+.tb-filters { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .6rem 0; }
+.tb-filters input[type=search] { min-width: 14rem; }
