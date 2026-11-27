@@ -56,7 +56,16 @@ if (!app.Environment.IsDevelopment())
 
 // HTTPS-редирект не включаем: приложение слушает http://localhost:5000,
 // а TLS для публичного демо обеспечивает cloudflared.
-app.UseStaticFiles();
+app.UseStaticFiles(new StaticFileOptions
+{
+    // В разработке браузер каждый раз сверяется с сервером: после правки teamboard.css
+    // не нужен Ctrl+F5. В рабочем режиме действует обычное кэширование.
+    OnPrepareResponse = ctx =>
+    {
+        if (app.Environment.IsDevelopment())
+            ctx.Context.Response.Headers.CacheControl = "no-cache";
+    },
+});
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
