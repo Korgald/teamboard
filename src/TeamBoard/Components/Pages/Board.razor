@@ -2,10 +2,11 @@
 @attribute [Authorize]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using System.Globalization
-@implements IDisposable
+@implements IAsyncDisposable
 @inject BoardService Svc
 @inject BoardEvents Events
 @inject PresenceService Presence
+@inject IJSRuntime JS
 
 <PageTitle>@(board?.Name ?? "Доска") — TeamBoard</PageTitle>
 
@@ -68,7 +69,7 @@ else
         @if (FiltersActive)
         {
             <button type="button" @onclick="ResetFilters">Сбросить</button>
-            <span class="tb-meta">Показано @VisibleCards из @TotalCards</span>
+            <span class="tb-meta">Показано @VisibleCards из @TotalCards · перетаскивание отключено, пока включён фильтр</span>
         }
     </div>
 
@@ -78,7 +79,7 @@ else
             var col = board.Columns[ci];
             var colIndex = ci;
 
-            <section class="tb-column">
+            <section class="tb-column" data-column-id="@col.Id">
                 <div class="tb-col-head">
                     @if (editingColumnId == col.Id)
                     {
@@ -112,7 +113,8 @@ else
                         continue;   // карточка скрыта фильтром; индексы кнопок считаются по полному списку
                     }
 
-                    <article class="tb-card">
+                    <article class="tb-card" data-card-id="@card.Id" draggable="@(FiltersActive ? "false" : "true")">
+                        <span class="tb-handle" title="Перетащить карточку">⠿</span>
                         <button type="button" class="tb-card-title" title="Открыть редактор"
                                 @onclick="() => OpenEditorAsync(card.Id)">@card.Title</button>
                         <div class="tb-meta">
@@ -270,6 +272,10 @@ else
     private int filterPriority;
     private string filterLabel = "";
     private bool filterOverdue;
+
+    // Перетаскивание: JS-модуль (wwwroot/dragdrop.js) вызывает OnCardDropped
+    private IJSObjectReference? dragModule;
+    private DotNetObjectReference<Board>? selfReference;
 
     // Отмена удаления: карточка, таймер обратного отсчёта
     private CancellationTokenSource? undoCts;
@@ -586,11 +592,63 @@ else
         await RunAsync(() => Svc.RestoreCardAsync(BoardId, userId, id));
     }
 
-    public void Dispose()
+    // ---- перетаскивание карточек мышью ----
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        try
+        {
+            dragModule = await JS.InvokeAsync<IJSObjectReference>("import", "./dragdrop.js");
+            selfReference = DotNetObjectReference.Create(this);
+            await dragModule.InvokeVoidAsync("init", selfReference);
+        }
+        catch (JSDisconnectedException)
+        {
+            // вкладку закрыли, пока модуль загружался
+        }
+        catch (JSException)
+        {
+            // модуль не загрузился: перетаскивание недоступно, остаются кнопки ◀ ▲ ▼ ▶
+        }
+    }
+
+    // Вызывается из JavaScript при отпускании карточки. Все проверки (права, колонка той же доски,
+    // расчёт позиции) делает сервер в MoveCardAsync — присланным числам браузера не доверяем.
+    [JSInvokable]
+    public Task OnCardDropped(int cardId, int columnId, int index) =>
+        InvokeAsync(async () =>
+        {
+            await MoveCardAsync(cardId, columnId, index);
+            StateHasChanged();
+        });
+
+    public async ValueTask DisposeAsync()
     {
         undoCts?.Cancel();
         undoCts?.Dispose();
         Detach();   // отписка от событий и выход из списка «онлайн»
+
+        if (dragModule is not null)
+        {
+            try
+            {
+                await dragModule.InvokeVoidAsync("dispose");
+                await dragModule.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+                // соединение уже закрыто — браузеру убирать нечего
+            }
+            catch (JSException)
+            {
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        }
+        selfReference?.Dispose();
     }
 
     // ---- колонки ----
