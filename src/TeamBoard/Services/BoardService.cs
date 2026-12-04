@@ -8,7 +8,7 @@ public enum BoardRole { Owner, Member }
 public enum JoinResult { Joined, AlreadyMember, NotFound }
 
 public record BoardListItem(int Id, string Name, bool IsOwner, int MembersCount);
-public record MemberView(int UserId, string Nick, string Color, bool IsOwner);
+public record MemberView(int UserId, string Nick, string Color, bool IsOwner, string? Role);
 public record CardView(int Id, string Title, string? Description, string? Label,
                        int Priority, DateOnly? DueDate, string? AssigneeNick);
 public record ColumnView(int Id, string Name, List<CardView> Cards);
@@ -23,6 +23,10 @@ public class BoardService
 {
     // Алфавит без похожих символов (нет 0/O, 1/I) — код удобно диктовать.
     private const string Alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+    /// <summary>Колонки новой доски — статусы задач слева направо.</summary>
+    public static readonly string[] DefaultColumns =
+        { "Бэклог", "К выполнению", "В работе", "На проверке", "Готово" };
 
     private readonly IDbContextFactory<AppDbContext> _factory;
     private readonly BoardEvents _events;
@@ -76,10 +80,9 @@ public class BoardService
                 OwnerId = userId,
                 CreatedAt = now,
             };
-            board.Members.Add(new BoardMember { UserId = userId, JoinedAt = now });
-            board.Columns.Add(new BoardColumn { Name = "К выполнению", Position = 10 });
-            board.Columns.Add(new BoardColumn { Name = "В работе", Position = 20 });
-            board.Columns.Add(new BoardColumn { Name = "Готово", Position = 30 });
+            board.Members.Add(new BoardMember { UserId = userId, JoinedAt = now, Role = MemberRoles.TeamLead });
+            for (var i = 0; i < DefaultColumns.Length; i++)
+                board.Columns.Add(new BoardColumn { Name = DefaultColumns[i], Position = (i + 1) * Positions.Step });
             db.Boards.Add(board);
 
             // Запись журнала — в том же SaveChanges, то есть в той же транзакции.
@@ -105,9 +108,10 @@ public class BoardService
         throw new InvalidOperationException("Не удалось сгенерировать уникальный код приглашения.");
     }
 
-    public async Task<(JoinResult Result, int? BoardId)> JoinByCodeAsync(int userId, string code)
+    public async Task<(JoinResult Result, int? BoardId)> JoinByCodeAsync(int userId, string code, string? role = null)
     {
         code = (code ?? "").Trim().ToUpperInvariant();
+        var memberRole = MemberRoles.Normalize(role);   // неизвестная роль — ошибка до любых обращений к БД
         if (code.Length != 6) return (JoinResult.NotFound, null);
 
         await using var db = await _factory.CreateDbContextAsync();
@@ -120,13 +124,15 @@ public class BoardService
         var user = await db.Users.FindAsync(userId)
                    ?? throw new InvalidOperationException("Пользователь не найден.");
         var now = DateTime.UtcNow;
-        db.BoardMembers.Add(new BoardMember { BoardId = board.Id, UserId = userId, JoinedAt = now });
+        db.BoardMembers.Add(new BoardMember { BoardId = board.Id, UserId = userId, JoinedAt = now, Role = memberRole });
         db.Activities.Add(new Activity
         {
             BoardId = board.Id,
             ActorUserId = userId,
             ActorNick = user.Nick,
-            Message = "присоединился(лась) к доске",
+            Message = memberRole is null
+                ? "присоединился(лась) к доске"
+                : $"присоединился(лась) к доске как «{memberRole}»",
             CreatedAt = now,
         });
 
@@ -173,7 +179,7 @@ public class BoardService
         var members = await db.BoardMembers.AsNoTracking()
             .Where(m => m.BoardId == boardId)
             .OrderBy(m => m.JoinedAt)
-            .Select(m => new { m.UserId, m.User.Nick, m.User.Color })
+            .Select(m => new { m.UserId, m.User.Nick, m.User.Color, m.Role })
             .ToListAsync();
 
         var columnViews = columns
@@ -189,7 +195,7 @@ public class BoardService
             board.Id, board.Name, board.InviteCode,
             board.OwnerId == userId ? BoardRole.Owner : BoardRole.Member,
             columnViews,
-            members.Select(m => new MemberView(m.UserId, m.Nick, m.Color, m.UserId == board.OwnerId)).ToList());
+            members.Select(m => new MemberView(m.UserId, m.Nick, m.Color, m.UserId == board.OwnerId, m.Role)).ToList());
     }
 
     // ================= Этап 2: колонки и карточки =================
@@ -558,5 +564,25 @@ public class BoardService
             .Take(take)
             .Select(a => new ActivityView(a.ActorNick, a.Message, a.CreatedAt))
             .ToListAsync();
+    }
+
+    // ================= Этап 8: рабочие роли участников =================
+
+    /// <summary>Участник выбирает (или сбрасывает пустым значением) свою рабочую роль на этой доске.</summary>
+    public async Task SetMyRoleAsync(int boardId, int userId, string? role)
+    {
+        var newRole = MemberRoles.Normalize(role);
+
+        await using var db = await _factory.CreateDbContextAsync();
+        var (_, user) = await RequireMemberAsync(db, boardId, userId);
+
+        var member = await db.BoardMembers.FirstAsync(m => m.BoardId == boardId && m.UserId == userId);
+        if (member.Role == newRole) return;   // ничего не поменялось
+
+        member.Role = newRole;
+        AddActivity(db, boardId, user,
+            newRole is null ? "сбросил(а) рабочую роль" : $"выбрал(а) роль «{newRole}»");
+        await db.SaveChangesAsync();
+        _events.Raise(boardId);
     }
 }

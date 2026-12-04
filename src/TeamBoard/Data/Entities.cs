@@ -28,6 +28,7 @@ public class BoardMember
     public int UserId { get; set; }
     public User User { get; set; } = null!;
     public DateTime JoinedAt { get; set; } = DateTime.UtcNow;
+    public string? Role { get; set; }   // рабочая роль на этой доске (фронтенд, дизайнер…); null — не выбрана
 }
 
 // Класс назван BoardColumn (а не Column), чтобы не путаться с атрибутом [Column];

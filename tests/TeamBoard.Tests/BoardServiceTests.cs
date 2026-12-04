@@ -11,7 +11,7 @@ public class BoardServiceTests
     // ---------- доски, вступление ----------
 
     [Fact]
-    public async Task CreateBoard_makes_three_columns_owner_membership_and_journal_entry()
+    public async Task CreateBoard_makes_default_columns_owner_membership_and_journal_entry()
     {
         using var env = new TestEnv();
         var alice = await env.AddUserAsync("alice");
@@ -22,7 +22,7 @@ public class BoardServiceTests
         Assert.NotNull(view);
         Assert.Equal("Моя доска", view!.Name);   // пробелы по краям обрезаны
         Assert.Equal(BoardRole.Owner, view.Role);
-        Assert.Equal(new[] { "К выполнению", "В работе", "Готово" }, view.Columns.Select(c => c.Name).ToArray());
+        Assert.Equal(BoardService.DefaultColumns, view.Columns.Select(c => c.Name).ToArray());
         Assert.Equal(6, view.InviteCode.Length);
         Assert.Single(view.Members);
         Assert.Equal(1, await env.ActivityCountAsync(boardId));
@@ -86,7 +86,7 @@ public class BoardServiceTests
         await env.Service.AddColumnAsync(boardId, alice, "Новая");     // владелец — можно
         await env.Service.AddCardAsync(boardId, bob, cols[0], "Карточка участника");   // участник — можно
 
-        Assert.Equal(4, (await env.Service.GetBoardAsync(boardId, alice))!.Columns.Count);
+        Assert.Equal(BoardService.DefaultColumns.Length + 1, (await env.Service.GetBoardAsync(boardId, alice))!.Columns.Count);
         Assert.Single(await env.CardsAsync(cols[0]));
     }
 
@@ -100,7 +100,7 @@ public class BoardServiceTests
         await Assert.ThrowsAsync<BoardException>(() => env.Service.DeleteColumnAsync(boardId, alice, cols[0]));
         await env.Service.DeleteColumnAsync(boardId, alice, cols[2]);
 
-        Assert.Equal(2, (await env.Service.GetBoardAsync(boardId, alice))!.Columns.Count);
+        Assert.Equal(BoardService.DefaultColumns.Length - 1, (await env.Service.GetBoardAsync(boardId, alice))!.Columns.Count);
     }
 
     [Fact]
@@ -113,7 +113,7 @@ public class BoardServiceTests
         await env.Service.MoveColumnAsync(boardId, alice, cols[0], -1);   // первая — уже с краю
 
         var order = (await env.Service.GetBoardAsync(boardId, alice))!.Columns.Select(c => c.Id).ToArray();
-        Assert.Equal(new[] { cols[0], cols[2], cols[1] }, order);
+        Assert.Equal(new[] { cols[0], cols[2], cols[1], cols[3], cols[4] }, order);
     }
 
     // ---------- позиции карточек ----------
@@ -325,5 +325,64 @@ public class BoardServiceTests
             env.Service.UpdateCardAsync(boardId, alice, new CardEdit(id, "   ", null, null, null, null, 0)));  // пустое название
         await Assert.ThrowsAsync<BoardException>(() =>
             env.Service.UpdateCardAsync(boardId, alice, new CardEdit(id, "A", null, null, null, new string('x', 33), 0)));   // метка длиннее 32
+    }
+
+    // ---------- рабочие роли ----------
+
+    [Fact]
+    public async Task Owner_is_team_lead_and_members_can_choose_change_and_clear_their_role()
+    {
+        using var env = new TestEnv();
+        var (alice, boardId, _) = await env.CreateBoardAsync();
+        var bob = await env.AddUserAsync("bob");
+        var code = (await env.Service.GetBoardAsync(boardId, alice))!.InviteCode;
+
+        await env.Service.JoinByCodeAsync(bob, code, "фронтенд-разработчик");   // регистр не важен
+
+        var members = (await env.Service.GetBoardAsync(boardId, alice))!.Members;
+        Assert.Equal(MemberRoles.TeamLead, members.Single(m => m.UserId == alice).Role);
+        Assert.Equal("Фронтенд-разработчик", members.Single(m => m.UserId == bob).Role);
+
+        await env.Service.SetMyRoleAsync(boardId, bob, "Дизайнер");
+        members = (await env.Service.GetBoardAsync(boardId, alice))!.Members;
+        Assert.Equal("Дизайнер", members.Single(m => m.UserId == bob).Role);
+
+        await env.Service.SetMyRoleAsync(boardId, bob, "");   // пустое значение — роль сброшена
+        members = (await env.Service.GetBoardAsync(boardId, alice))!.Members;
+        Assert.Null(members.Single(m => m.UserId == bob).Role);
+    }
+
+    [Fact]
+    public async Task Unknown_role_is_rejected_and_outsider_cannot_set_a_role()
+    {
+        using var env = new TestEnv();
+        var (alice, boardId, _) = await env.CreateBoardAsync();
+        var carol = await env.AddUserAsync("carol");
+        var code = (await env.Service.GetBoardAsync(boardId, alice))!.InviteCode;
+
+        await Assert.ThrowsAsync<BoardException>(() => env.Service.SetMyRoleAsync(boardId, alice, "Космонавт"));
+        await Assert.ThrowsAsync<BoardException>(() => env.Service.SetMyRoleAsync(boardId, carol, "Дизайнер"));   // не участник
+        await Assert.ThrowsAsync<BoardException>(() => env.Service.JoinByCodeAsync(carol, code, "Космонавт"));
+        Assert.Null(await env.Service.GetBoardAsync(boardId, carol));   // с неверной ролью вступить не удалось
+    }
+
+    [Fact]
+    public async Task Changing_the_role_notifies_subscribers_and_writes_one_journal_entry()
+    {
+        using var env = new TestEnv();
+        var (alice, boardId, _) = await env.CreateBoardAsync();
+        var received = 0;
+        using var subscription = env.Events.Subscribe(boardId, _ =>
+        {
+            Interlocked.Increment(ref received);
+            return Task.CompletedTask;
+        });
+        var before = await env.ActivityCountAsync(boardId);
+
+        await env.Service.SetMyRoleAsync(boardId, alice, "Бэкенд-разработчик");
+        await env.Service.SetMyRoleAsync(boardId, alice, "Бэкенд-разработчик");   // то же значение — ничего не происходит
+
+        Assert.Equal(1, received);
+        Assert.Equal(before + 1, await env.ActivityCountAsync(boardId));
     }
 }

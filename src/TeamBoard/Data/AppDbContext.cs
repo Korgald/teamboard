@@ -40,6 +40,7 @@ public class AppDbContext : DbContext
                 .OnDelete(DeleteBehavior.Restrict);
             // ДОБАВЛЕНИЕ к утверждённой схеме: PK начинается с BoardId, поэтому
             // запрос «мои доски» (WHERE UserId = ?) без этого индекса идёт полным сканом.
+            e.Property(x => x.Role).HasMaxLength(32);
             e.HasIndex(x => x.UserId);
         });
 

@@ -47,6 +47,13 @@ else
     <h2>Вступить по коду</h2>
     <form @onsubmit="JoinAsync">
         <input @bind="joinCode" @bind:event="oninput" maxlength="6" placeholder="Код из 6 символов" />
+        <select @bind="joinRole">
+            <option value="">Моя роль (необязательно)</option>
+            @foreach (var r in MemberRoles.All)
+            {
+                <option value="@r">@r</option>
+            }
+        </select>
         <button type="submit">Вступить</button>
     </form>
 </section>
@@ -57,6 +64,7 @@ else
     private List<BoardListItem>? items;
     private string newName = "";
     private string joinCode = "";
+    private string joinRole = "";
     private string? error;
     private int userId;
 
@@ -84,10 +92,17 @@ else
     private async Task JoinAsync()
     {
         error = null;
-        var (result, boardId) = await Svc.JoinByCodeAsync(userId, joinCode);
-        if (result == JoinResult.NotFound)
-            error = "Доска с таким кодом не найдена.";
-        else
-            Nav.NavigateTo($"/board/{boardId}");
+        try
+        {
+            var (result, boardId) = await Svc.JoinByCodeAsync(userId, joinCode, joinRole);
+            if (result == JoinResult.NotFound)
+                error = "Доска с таким кодом не найдена.";
+            else
+                Nav.NavigateTo($"/board/{boardId}");
+        }
+        catch (BoardException ex)
+        {
+            error = ex.Message;
+        }
     }
 }

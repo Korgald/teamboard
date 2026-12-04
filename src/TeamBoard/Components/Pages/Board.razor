@@ -32,8 +32,24 @@ else
         Участники <small>(зелёная рамка — сейчас на доске)</small>:
         @foreach (var m in board.Members)
         {
-            <span class="@ChipClass(m.UserId)"><span class="tb-dot" style="background:@m.Color"></span>@m.Nick@(m.IsOwner ? " ★" : "")</span>
+            <span class="@ChipClass(m.UserId)"><span class="tb-dot" style="background:@m.Color"></span>@m.Nick@(m.IsOwner ? " ★" : "")
+                @if (!string.IsNullOrEmpty(m.Role))
+                {
+                    <span class="tb-role">@m.Role</span>
+                }
+            </span>
         }
+    </p>
+
+    <p class="tb-meta tb-myrole">
+        Моя роль на доске:
+        <select @onchange="OnRoleChanged">
+            <option value="" selected="@(myRole == "")">— не выбрана —</option>
+            @foreach (var r in MemberRoles.All)
+            {
+                <option value="@r" selected="@(r == myRole)">@r</option>
+            }
+        </select>
     </p>
 
     @if (error is not null)
@@ -79,7 +95,7 @@ else
             var col = board.Columns[ci];
             var colIndex = ci;
 
-            <section class="tb-column" data-column-id="@col.Id">
+            <section class="@ColumnClass(col)" data-column-id="@col.Id">
                 <div class="tb-col-head">
                     @if (editingColumnId == col.Id)
                     {
@@ -205,7 +221,7 @@ else
                             <option value="">— не назначен —</option>
                             @foreach (var m in board.Members)
                             {
-                                <option value="@m.UserId">@m.Nick</option>
+                                <option value="@m.UserId">@m.Nick@(string.IsNullOrEmpty(m.Role) ? "" : " — " + m.Role)</option>
                             }
                         </select>
                     </label>
@@ -263,6 +279,7 @@ else
     private int? subscribedBoardId;
     private string myNick = "";
     private string myColor = "#888888";
+    private string myRole = "";   // моя рабочая роль на этой доске ("" — не выбрана)
 
     // Фильтры и поиск: работают по уже загруженным данным, без запросов к БД
     private const string MeKey = "#me";        // символ «#» нельзя в нике, поэтому ключи не пересекутся с никами
@@ -322,6 +339,7 @@ else
     private async Task ReloadAsync()
     {
         board = await Svc.GetBoardAsync(BoardId, userId);
+        myRole = board?.Members.FirstOrDefault(m => m.UserId == userId)?.Role ?? "";
         activities = board is null
             ? new List<ActivityView>()
             : await Svc.GetActivitiesAsync(BoardId, userId);
@@ -433,6 +451,26 @@ else
         }
         await ReloadAsync();
     }
+
+    // ---- роли и цвета колонок ----
+
+    private Task OnRoleChanged(ChangeEventArgs e) =>
+        RunAsync(() => Svc.SetMyRoleAsync(BoardId, userId, e.Value?.ToString()));
+
+    // Цвет колонки зависит от смысла названия, поэтому при переименовании или перестановке цвет «едет» за названием.
+    // У колонок с другими названиями цвет берётся по номеру, по кругу из пяти цветов палитры.
+    private static int ColumnTone(ColumnView col)
+    {
+        var name = col.Name.ToLowerInvariant();
+        if (name.Contains("бэклог") || name.Contains("backlog")) return 0;
+        if (name.Contains("выполнен") || name.Contains("todo") || name.Contains("to do")) return 1;
+        if (name.Contains("работ") || name.Contains("progress")) return 2;
+        if (name.Contains("провер") || name.Contains("review") || name.Contains("тест")) return 3;
+        if (name.Contains("готов") || name.Contains("done")) return 4;
+        return col.Id % 5;
+    }
+
+    private static string ColumnClass(ColumnView col) => $"tb-column tb-tone-{ColumnTone(col)}";
 
     // ---- real-time и присутствие ----
 

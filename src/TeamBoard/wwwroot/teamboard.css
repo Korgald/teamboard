@@ -1,63 +1,91 @@
-/* Минимум оформления: внешний вид не оценивается. */
-body { font-family: system-ui, sans-serif; margin: 0; background: #f5f5f7; color: #1d1d1f; }
-.tb-header { display: flex; align-items: center; gap: 1rem; padding: .6rem 1.2rem; background: #1f2937; color: #fff; }
+/* Палитра «Woodland»: коричневый, серый, лайм, пудровый розовый, тёмная олива. Внешний вид не оценивается — стили минимальные. */
+:root {
+    --c-brown: #9F7560;
+    --c-grey: #9E9E9E;
+    --c-lime: #AAD31E;
+    --c-rose: #D4AF9F;
+    --c-olive: #525034;
+    --bg: #F6F4F0;
+    --ink: #26241b;
+}
+
+body { font-family: system-ui, "Segoe UI", sans-serif; margin: 0; background: var(--bg); color: var(--ink); }
+h1 { color: var(--c-olive); }
+button { cursor: pointer; }
+
+/* Шапка */
+.tb-header { display: flex; align-items: center; gap: 1rem; padding: .6rem 1.2rem; background: var(--c-olive); color: #fff; border-bottom: 4px solid var(--c-lime); }
 .tb-header a { color: #fff; text-decoration: none; }
-.tb-brand { font-weight: 700; margin-right: auto; }
+.tb-brand { font-weight: 700; margin-right: auto; letter-spacing: .02em; }
 .tb-header form { margin: 0; }
-.tb-main { max-width: 1100px; margin: 1.2rem auto; padding: 0 1rem; }
+.tb-header button { background: var(--c-lime); color: var(--c-olive); border: 0; border-radius: .4rem; padding: .25rem .7rem; font-weight: 600; }
+.tb-main { max-width: 1250px; margin: 1.2rem auto; padding: 0 1rem; }
+
+/* Общие мелочи */
 .tb-dot { display: inline-block; width: .7rem; height: .7rem; border-radius: 50%; margin-right: .35rem; }
 .tb-chip { display: inline-block; margin-right: .8rem; }
-.tb-meta { color: #555; font-size: .9rem; }
-.tb-badge { background: #e5e7eb; border-radius: .6rem; padding: 0 .5rem; font-size: .8rem; margin: 0 .3rem; }
-.tb-error { color: #b91c1c; }
-.tb-panel { background: #fff; border-radius: .5rem; padding: .8rem 1rem; margin: 1rem 0; }
+.tb-online { outline: 2px solid var(--c-lime); border-radius: .6rem; padding: 0 .35rem; }
+.tb-role { display: inline-block; background: var(--c-lime); color: var(--c-olive); border-radius: .6rem; padding: 0 .5rem; font-size: .75rem; font-weight: 600; margin-left: .35rem; }
+.tb-meta { color: #5d5a4a; font-size: .9rem; }
+.tb-myrole select { margin-left: .3rem; }
+.tb-badge { background: rgba(82, 80, 52, .14); color: var(--c-olive); border-radius: .6rem; padding: 0 .5rem; font-size: .8rem; margin: 0 .3rem; }
+.tb-error { color: #9b2c1d; }
+.tb-panel { background: #fff; border: 1px solid #e2ded6; border-radius: .5rem; padding: .8rem 1rem; margin: 1rem 0; }
 .tb-list li { margin: .4rem 0; }
-.tb-columns { display: flex; gap: 1rem; align-items: flex-start; overflow-x: auto; }
-.tb-column { flex: 1 0 260px; background: #e9eaee; border-radius: .5rem; padding: .6rem; }
-.tb-column h2 { font-size: 1rem; margin: 0 0 .5rem; }
-.tb-card { background: #fff; border-radius: .4rem; padding: .5rem .6rem; margin-bottom: .5rem; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
 
-/* Этап 2: управление колонками и карточками */
+/* Колонки: у каждой своя «тональность» (--tone — цвет полосы, --tint — светлый фон карточек) */
+.tb-columns { display: flex; gap: 1rem; align-items: flex-start; overflow-x: auto; padding-bottom: .5rem; }
+.tb-column { --tone: var(--c-grey); --tint: #ECECEC; flex: 1 0 250px; background: #EFECE6; border-radius: .5rem; padding: .6rem; border-top: 6px solid var(--tone); }
+.tb-tone-0 { --tone: var(--c-grey);  --tint: #EBEBEB; }   /* Бэклог */
+.tb-tone-1 { --tone: var(--c-rose);  --tint: #F7EBE5; }   /* К выполнению */
+.tb-tone-2 { --tone: var(--c-brown); --tint: #EFE3DC; }   /* В работе */
+.tb-tone-3 { --tone: var(--c-olive); --tint: #E3E2D6; }   /* На проверке */
+.tb-tone-4 { --tone: var(--c-lime);  --tint: #F0F8CF; }   /* Готово */
+.tb-column h2 { font-size: 1rem; margin: 0; }
+.tb-column-new { background: transparent; border: 2px dashed var(--c-rose); }
 .tb-col-head { display: flex; align-items: center; justify-content: space-between; gap: .4rem; margin-bottom: .5rem; }
-.tb-col-head h2 { margin: 0; }
-.tb-tools button { font-size: .75rem; padding: 0 .35rem; margin-left: .15rem; cursor: pointer; }
+.tb-tools button { font-size: .75rem; padding: 0 .35rem; margin-left: .15rem; }
+
+/* Карточки */
+.tb-card { background: var(--tint, #fff); border-left: 6px solid var(--tone, var(--c-grey)); border-radius: .4rem; padding: .5rem .6rem; margin-bottom: .5rem; box-shadow: 0 1px 2px rgba(0, 0, 0, .15); }
 .tb-card .tb-tools { margin-top: .3rem; }
+.tb-card[draggable="true"] { cursor: grab; }
+.tb-card-title { background: none; border: 0; padding: 0; font: inherit; font-weight: 700; text-align: left; color: inherit; }
+.tb-card-title:hover { text-decoration: underline; }
+.tb-handle { color: var(--c-olive); opacity: .55; margin-right: .35rem; user-select: none; cursor: grab; }
+.tb-prio { border-radius: .6rem; padding: 0 .5rem; font-size: .8rem; margin: 0 .2rem; }
+.tb-p1 { background: #E3E2D6; color: var(--c-olive); }
+.tb-p2 { background: var(--c-rose); color: #3d2a20; }
+.tb-p3 { background: var(--c-olive); color: #fff; }
+.tb-due { font-size: .8rem; margin: 0 .2rem; }
+.tb-overdue { color: #9b2c1d; font-weight: 700; }
+
+/* Добавление карточки или колонки */
 .tb-add { display: flex; gap: .3rem; margin-top: .4rem; }
 .tb-add input { flex: 1; min-width: 0; }
-.tb-column-new { background: transparent; border: 2px dashed #c4c7cf; }
+.tb-add button, .tb-panel button, .tb-modal-actions button:first-child { background: var(--c-lime); color: var(--c-olive); border: 0; border-radius: .35rem; padding: .25rem .7rem; font-weight: 600; }
 
-/* Этап 3: редактор карточки, приоритеты, сроки */
-.tb-card-title { background: none; border: 0; padding: 0; font: inherit; font-weight: 700; text-align: left; cursor: pointer; color: inherit; }
-.tb-card-title:hover { text-decoration: underline; }
-.tb-prio { border-radius: .6rem; padding: 0 .5rem; font-size: .8rem; margin: 0 .2rem; }
-.tb-p1 { background: #dbeafe; }
-.tb-p2 { background: #fef3c7; }
-.tb-p3 { background: #fee2e2; color: #991b1b; }
-.tb-due { font-size: .8rem; margin: 0 .2rem; }
-.tb-overdue { color: #b91c1c; font-weight: 600; }
-.tb-modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; z-index: 1000; }
-.tb-modal { background: #fff; border-radius: .6rem; padding: 1rem 1.2rem; width: min(520px, 92vw); max-height: 90vh; overflow: auto; }
+/* Редактор карточки */
+.tb-modal-backdrop { position: fixed; inset: 0; background: rgba(38, 36, 27, .5); display: flex; align-items: center; justify-content: center; z-index: 1000; }
+.tb-modal { background: #fff; border-radius: .6rem; padding: 1rem 1.2rem; width: min(520px, 92vw); max-height: 90vh; overflow: auto; border-top: 6px solid var(--c-lime); }
 .tb-modal h2 { margin-top: 0; }
 .tb-modal label { display: block; margin: .6rem 0 0; font-size: .9rem; }
 .tb-modal input, .tb-modal select, .tb-modal textarea { display: block; width: 100%; box-sizing: border-box; margin-top: .2rem; }
 .tb-modal-actions { margin-top: 1rem; display: flex; gap: .5rem; }
 
-/* Этап 4: плашка отмены удаления, история */
-.tb-toast { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); background: #1f2937; color: #fff; padding: .6rem 1rem; border-radius: .5rem; z-index: 1100; box-shadow: 0 4px 12px rgba(0,0,0,.3); }
-.tb-toast button { margin-left: .6rem; cursor: pointer; }
+/* Плашка отмены удаления и история */
+.tb-toast { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); background: var(--c-olive); color: #fff; padding: .6rem 1rem; border-radius: .5rem; z-index: 1100; box-shadow: 0 4px 12px rgba(0, 0, 0, .3); }
+.tb-toast button { margin-left: .6rem; background: var(--c-lime); color: var(--c-olive); border: 0; border-radius: .35rem; padding: .15rem .6rem; font-weight: 600; }
 .tb-history ul { list-style: none; padding: 0; margin: 0; }
 .tb-history li { padding: .25rem 0; border-bottom: 1px solid #eee; font-size: .9rem; }
 .tb-history h2 { margin-top: 0; font-size: 1.1rem; }
 
-/* Этап 5: присутствие, фильтры */
-.tb-online { outline: 2px solid #16a34a; border-radius: .6rem; padding: 0 .35rem; }
+/* Фильтры */
 .tb-filters { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .6rem 0; }
 .tb-filters input[type=search] { min-width: 14rem; }
 
-/* Этап 7: перетаскивание карточек */
-.tb-card[draggable="true"] { cursor: grab; }
-.tb-handle { color: #9ca3af; margin-right: .35rem; user-select: none; cursor: grab; }
+/* Перетаскивание */
 .tb-dragging { opacity: .45; }
-.tb-drop-over { outline: 2px dashed #2563eb; outline-offset: -2px; }
-.tb-card.tb-drop-before { box-shadow: 0 -3px 0 0 #2563eb, 0 1px 2px rgba(0,0,0,.12); }
-.tb-column.tb-drop-end { box-shadow: inset 0 -4px 0 0 #2563eb; }
+.tb-drop-over { outline: 2px dashed var(--c-olive); outline-offset: -2px; }
+.tb-card.tb-drop-before { box-shadow: 0 -3px 0 0 var(--c-olive), 0 1px 2px rgba(0, 0, 0, .15); }
+.tb-column.tb-drop-end { box-shadow: inset 0 -4px 0 0 var(--c-olive); }

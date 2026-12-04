@@ -116,6 +116,10 @@ namespace TeamBoard.Data.Migrations
                     b.Property<DateTime>("JoinedAt")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Role")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
                     b.HasKey("BoardId", "UserId");
 
                     b.HasIndex("UserId");
